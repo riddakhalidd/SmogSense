@@ -1,4 +1,5 @@
 """STEP 4: the dashboard. Start it with:  python -m streamlit run app.py"""
+import base64
 import os
 
 import joblib
@@ -12,17 +13,21 @@ from aqi import CATEGORIES, category
 from fetch_data import pakistan_today
 from prepare_data import FACTORS, load_data, make_features
 
-INK, GREY, TEAL, ORANGE = "#1d272d", "#5a666e", "#1f6f78", "#c65a11"
+INK, GREY, TEAL, ORANGE = "#2a1f23", "#75676c", "#1f6f78", "#c65a11"
+# Dark version of each category colour, so white text is easy to read on it
+HERO = {"Good": "#0b7a43", "Moderate": "#806500", "Unhealthy for Sensitive Groups": "#a84e00",
+        "Unhealthy": "#b01f29", "Very Unhealthy": "#6f2f78", "Hazardous": "#7e0023"}
+# Small line drawings for the four boxes
+ICONS = {
+    "Wind": "M3 9h11a3 3 0 1 0-3-3M3 14h15a3 3 0 1 1-3 3M3 19h7",
+    "Fire hotspots": "M12 3c1 4 5 5.5 5 10.5a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.5 1 2 1.5 2.200C11 9 11 6 12 3z",
+    "Humidity": "M12 3c3.5 4.5 6 7.3 6 11a6 6 0 0 1-12 0c0-3.7 2.5-6.5 6-11z",
+    "Temperature": "M10 14V5a2 2 0 1 1 4 0v9a4.2 4.2 0 1 1-4 0z"}
 
-st.set_page_config(page_title="Smogsense", page_icon="🌫️", layout="wide")
-# White boxes and less empty space at the top
-st.markdown("""<style>
-[class*="st-key-card"] {background:#fff; border-radius:10px;}
-.block-container {padding-top:3rem; max-width:1250px;}
-</style>""", unsafe_allow_html=True)
+st.set_page_config(page_title="SmogSense", page_icon="🌫️", layout="wide")
 
 if not os.path.exists("models/info.joblib"):
-    st.title("Smogsense")
+    st.title("SmogSense")
     st.warning("The models are not ready yet. Run the 'Update data' workflow on GitHub first.")
     st.stop()
 
@@ -34,22 +39,18 @@ source = open("data/air_source.txt").read()
 # A day can be "today" only if its PM2.5 was measured and all features exist
 ready = df.index[make_features(df).notna().all(axis=1) & df["pm25_measured"]]
 
-# -------------------------------------------------------------------- header
-left, right = st.columns([5, 1], vertical_alignment="bottom")
-left.title("Smogsense")
-with right.popover("Settings", width="stretch"):
+# --------------------------------------------------------- title, tabs, settings
+st.html("<div class='name'>SmogSense</div>")
+tab1, tab2, tab3, tab4 = st.tabs(["Tomorrow", "What-if", "How good is it?", "Settings"])
+with tab4.container(border=True, key="card_settings"):
     names = [m for m in table.index if m != "Baseline"]
     name = st.selectbox("Model", names, index=names.index(info["best"]))
     day = st.selectbox("Day used as today", ready[::-1][:400], format_func=lambda d: f"{d:%d %b %Y}")
+    st.caption("Choose an older day to compare its forecast with what really happened.")
     if day < info["test_start"]:
         st.warning("The model learned from this period, so its forecast may look too good.")
 model = joblib.load(f"models/{name}.joblib")
 next_day = day + pd.Timedelta(days=1)
-st.caption(f"Air quality forecast for Lahore. Data of {day:%d %B %Y}. PM2.5: {source}.")
-
-days_old = (pd.Timestamp(pakistan_today()) - ready[-1]).days
-if day == ready[-1] and days_old > 1:
-    st.warning(f"The latest PM2.5 reading is {days_old} days old, so this forecast is for {next_day:%d %B}, not for tomorrow.")
 
 
 # ----------------------------------------------------------- helper functions
@@ -67,19 +68,35 @@ def forecast(**changes):
     return float(predict(features)[0]), features
 
 
+def picture(svg, name):
+    """Streamlit blocks raw SVG drawings, so put the drawing inside an image tag."""
+    code = base64.b64encode(svg.encode()).decode()
+    return f"<img alt='{name}' src='data:image/svg+xml;base64,{code}'>"
+
+
 def meter(value):
-    """Half-circle AQI meter with one colour for each category."""
-    steps, low = [], 0
+    """Half-circle AQI meter: one coloured arc for each category and a white marker on the forecast."""
+    def point(aqi):  # AQI 0 is the left end of the half circle, AQI 500 the right end
+        angle = np.pi * aqi / 500
+        return f"{220 - 176 * np.cos(angle):.1f} {206 - 176 * np.sin(angle):.1f}"
+
+    arcs, low = "", 0
     for high, _, colour, _ in CATEGORIES:
-        steps.append({"range": [low, high], "color": colour, "line": {"color": "white", "width": 3}})
+        arcs += f"<path d='M{point(low + 2.5)} A176 176 0 0 1 {point(high - 2.5)}' stroke='{colour}' stroke-width='30' fill='none'/>"
         low = high
-    fig = go.Figure(go.Indicator(
-        mode="gauge+number", value=round(value), number={"font": {"size": 72, "color": INK, "weight": 700}},
-        gauge={"axis": {"range": [0, 500], "tickvals": [0, 100, 200, 300, 500], "tickfont": {"color": GREY}},
-               "bar": {"color": "rgba(0,0,0,0)"}, "borderwidth": 0, "steps": steps,
-               "threshold": {"value": value, "thickness": 1, "line": {"color": INK, "width": 6}}}))
-    fig.update_layout(height=240, margin=dict(l=30, r=30, t=30, b=5), paper_bgcolor="white")
-    st.plotly_chart(fig, key="meter", config={"displayModeBar": False})
+    x, y = point(value).split()
+    svg = (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 440 246' font-family='Segoe UI, Arial, sans-serif'>{arcs}"
+            f"<circle cx='{x}' cy='{y}' r='19' fill='white' stroke='{INK}' stroke-width='5'/>"
+            f"<text x='220' y='186' text-anchor='middle' font-size='96' font-weight='700' fill='{INK}'>{value:.0f}</text>"
+            f"<text x='44' y='238' text-anchor='middle' font-size='15' fill='{GREY}'>0</text>"
+            f"<text x='396' y='238' text-anchor='middle' font-size='15' fill='{GREY}'>500</text></svg>")
+    return picture(svg, f"AQI {value:.0f} out of 500")
+
+
+def box(title, value, note):
+    icon = (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='{hero}' stroke-width='1.8' "
+            f"stroke-linecap='round' stroke-linejoin='round'><path d='{ICONS[title]}'/></svg>")
+    return (f"<div class='box'>{picture(icon, '')}<div><small>{title}</small><b>{value}</b><small>{note}</small></div></div>")
 
 
 def badge(value):
@@ -102,45 +119,72 @@ def clean(fig, height):
 
 now = df.loc[day]
 tomorrow, features = forecast()
-tab1, tab2, tab3 = st.tabs(["Tomorrow", "What-if", "How good is it?"])
+label, _, advice = category(tomorrow)
+hero = HERO[label]
+
+# The top band takes the colour of the forecast category
+st.markdown(f"""<style>
+.stApp {{background:#f7f5f5;}}
+[data-testid="stHeader"] {{background:transparent;}}
+[data-testid="stMainBlockContainer"] {{max-width:100%; padding:4.2rem max(1.2rem, calc(50vw - 600px)) 3rem;
+    background:linear-gradient(120deg, {hero}, color-mix(in srgb, {hero} 78%, white)) top / 100% 505px no-repeat;}}
+.name {{color:white; font-size:2rem; font-weight:700; line-height:3rem;}}
+[role="tablist"] {{gap:1.6rem; border:none !important; box-shadow:none !important;}}
+[role="tab"], [role="tab"] p {{color:white !important; font-size:1.05rem !important;}}
+[role="tab"][aria-selected="true"] p {{font-weight:700;}}
+.react-aria-SelectionIndicator {{background:white !important; height:3px !important;}}
+[role="tablist"]::after {{display:none;}}
+[class*="st-key-card"] {{background:white; border-radius:16px; border-color:#e4dfe0; padding:1.3rem 1.5rem;}}
+.hero {{margin-top:.8rem; display:flex; flex-wrap:wrap; gap:2rem; align-items:center; color:white; font-size:1.15rem; line-height:1.5;}}
+.hero > div {{flex:1 1 300px;}}
+.hero h1 {{color:white; font-size:clamp(2rem, 5vw, 3.6rem); line-height:1.15; padding:0; margin:.3rem 0 .6rem;}}
+.hero small {{opacity:.85; font-size:.9rem;}}
+.meter {{background:white; border-radius:20px; padding:1.2rem 1rem .8rem; text-align:center;}}
+.meter img {{width:100%; max-width:400px;}}
+.boxes {{display:grid; grid-template-columns:repeat(auto-fit, minmax(215px, 1fr)); gap:1rem; margin-top:1.5rem;}}
+.box {{background:white; border:1px solid #e4dfe0; border-radius:16px; padding:1.1rem 1.2rem; display:flex; gap:1rem; align-items:center; color:{INK};}}
+.box img {{width:52px; padding:11px; border-radius:12px; background:color-mix(in srgb, {hero} 10%, white);}}
+.box b {{display:block; font-size:1.5rem; line-height:1.3;}}
+.box small {{color:{GREY}; font-size:.85rem;}}
+@media (min-width:800px) {{[role="tablist"] {{justify-content:flex-end; margin-top:-4rem;}}}}
+@media (max-width:799px) {{[role="tablist"] {{gap:.8rem;}} [role="tab"] p {{font-size:.88rem !important;}}}}
+</style>""", unsafe_allow_html=True)
 
 # ----------------------------------------------------------- tab 1: tomorrow
 with tab1:
-    left, right = st.columns([1, 1.6])
-    with left.container(border=True, key="card_meter", height="stretch"):
-        st.markdown(f"**Forecast for {next_day:%A, %d %B}**")
-        meter(tomorrow)
-        st.markdown(f"<div style='text-align:center'>{badge(tomorrow)}<p style='margin:14px 0 0'>Today is <b>{now['aqi']:.0f}</b></p></div>",
-                    unsafe_allow_html=True)
-        st.markdown(f"<div style='text-align:center;color:{GREY}'>{category(tomorrow)[2]}</div>", unsafe_allow_html=True)
-        if next_day in ready:  # an old day was chosen, so the answer is already known
-            st.markdown(f"<div style='text-align:center'>Actual AQI on that day: <b>{df.loc[next_day, 'aqi']:.0f}</b></div>", unsafe_allow_html=True)
+    note = f"Data of {day:%d %B %Y}. PM2.5: {source}."
+    days_old = (pd.Timestamp(pakistan_today()) - day).days
+    if next_day in ready:  # an old day was chosen, so the answer is already known
+        note += f"<br>The AQI on {next_day:%d %B} was really <b>{df.loc[next_day, 'aqi']:.0f}</b>."
+    elif days_old > 1:
+        note += f"<br><b>The latest PM2.5 reading is {days_old} days old.</b>"
+    st.html(f"""<div class="hero">
+      <div>Lahore, {next_day:%A %d %B}<h1>{label}</h1>{advice}<br><br>
+           {day:%d %b} <b>{now['aqi']:.0f}</b> &nbsp;→&nbsp; {next_day:%d %b} <b>{tomorrow:.0f}</b><br><small>{note}</small></div>
+      <div class="meter">{meter(tomorrow)}</div></div>
+      <div class="boxes">{box("Wind", f"{now['wind_speed']:.1f} km/h", "from " + compass(now['wind_direction']))}
+      {box("Fire hotspots", f"{now['fire_count']:.0f}", "Punjab, both sides")}
+      {box("Humidity", f"{now['humidity']:.0f}%", "daily average")}
+      {box("Temperature", f"{now['temperature']:.1f} °C", "daily average")}</div>""")
 
-    with right.container(border=True, key="card_trend", height="stretch"):
+    with st.container(border=True, key="card_trend"):
         st.markdown("**Last 14 days and the forecast**")
         past = df.loc[:day].tail(14)
         past = past["aqi"].where(past["pm25_measured"])
+        lowest = max(0, min(past.min(), tomorrow) - 40)
         fig = go.Figure()
-        fig.add_scatter(x=past.index, y=past, mode="lines+markers", line=dict(color=TEAL, width=3), marker_size=6,
+        fig.add_scatter(x=past.index, y=past, mode="lines+markers", line=dict(color=INK, width=3), marker_size=6,
                         hovertemplate="%{x|%d %b}: AQI %{y:.0f}<extra></extra>")
-        colour = category(tomorrow)[1]
         fig.add_scatter(x=[day, next_day], y=[now["aqi"], tomorrow], mode="lines+markers+text",
-                        line=dict(color=colour, width=3, dash="dot"), marker_size=[0, 13], text=["", f"<b>{tomorrow:.0f}</b>"],
+                        line=dict(color=hero, width=3, dash="dot"), marker=dict(size=[0, 14], opacity=1), text=["", f"<b>{tomorrow:.0f}</b>"],
                         textposition="top center", textfont=dict(size=17, color=INK),
                         hovertemplate="%{x|%d %b}: forecast %{y:.0f}<extra></extra>")
-        clean(fig, 350).update_layout(showlegend=False)
-        fig.update_xaxes(tickformat="%d %b", range=[past.index[0] - pd.Timedelta(hours=12), next_day + pd.Timedelta(hours=18)])
-        fig.update_yaxes(range=[max(0, min(past.min(), tomorrow) - 40), max(past.max(), tomorrow) + 50])
+        clean(fig, 290).update_layout(showlegend=False)
+        fig.update_xaxes(tickformat="%d %b", showgrid=False, range=[past.index[0] - pd.Timedelta(hours=8), next_day + pd.Timedelta(hours=14)])
+        fig.update_yaxes(range=[lowest, max(past.max(), tomorrow) + 50])
         st.plotly_chart(fig, key="trend", config={"displayModeBar": False})
 
-    with st.container(border=True, key="card_today"):
-        a, b, c, d = st.columns(4)
-        a.metric("Wind", f"{now['wind_speed']:.1f} km/h", f"from {compass(now['wind_direction'])}", delta_color="off", delta_arrow="off")
-        b.metric("Fire hotspots", f"{now['fire_count']:.0f}", "Punjab, both sides", delta_color="off", delta_arrow="off")
-        c.metric("Humidity", f"{now['humidity']:.0f}%")
-        d.metric("Temperature", f"{now['temperature']:.1f} °C")
-
-    left, right = st.columns([1.25, 1])
+    left, right = st.columns(2)
     with left.container(border=True, key="card_factors", height="stretch"):
         st.markdown("**What is pushing the forecast up or down**")
         # Give one factor its typical value and see how much the forecast changes
