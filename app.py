@@ -13,10 +13,9 @@ from aqi import CATEGORIES, category
 from fetch_data import pakistan_today
 from prepare_data import FACTORS, load_data, make_features
 
-INK, GREY, TEAL, ORANGE = "#2a1f23", "#75676c", "#1f6f78", "#c65a11"
-# Dark version of each category colour, so white text is easy to read on it
-HERO = {"Good": "#0b7a43", "Moderate": "#806500", "Unhealthy for Sensitive Groups": "#a84e00",
-        "Unhealthy": "#b01f29", "Very Unhealthy": "#6f2f78", "Hazardous": "#7e0023"}
+PAGE, CARD = "#121b20", "#1d2a30"            # dark backgrounds
+INK, GREY = "#eef3f3", "#9fb0b5"             # light text
+ORANGE, TEAL, PINK = "#ff9d5c", "#4fb3bf", "#ff6f91"
 # Small line drawings for the four boxes
 ICONS = {
     "Wind": "M3 9h11a3 3 0 1 0-3-3M3 14h15a3 3 0 1 1-3 3M3 19h7",
@@ -41,7 +40,7 @@ ready = df.index[make_features(df).notna().all(axis=1) & df["pm25_measured"]]
 
 # --------------------------------------------------------- title, tabs, settings
 st.html("<div class='name'>SmogSense</div>")
-tab1, tab2, tab3, tab4 = st.tabs(["Tomorrow", "What-if", "How good is it?", "Settings"])
+tab1, tab2, tab3, tab4 = st.tabs(["Forecast", "What-if", "How good is it?", "Settings"])
 with tab4.container(border=True, key="card_settings"):
     names = [m for m in table.index if m != "Baseline"]
     name = st.selectbox("Model", names, index=names.index(info["best"]))
@@ -82,11 +81,13 @@ def meter(value):
 
     arcs, low = "", 0
     for high, _, colour, _ in CATEGORIES:
+        if high == 500:
+            colour = "#b3174a"  # a brighter maroon, easier to see on the dark page
         arcs += f"<path d='M{point(low + 2.5)} A176 176 0 0 1 {point(high - 2.5)}' stroke='{colour}' stroke-width='30' fill='none'/>"
         low = high
     x, y = point(value).split()
     svg = (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 440 246' font-family='Segoe UI, Arial, sans-serif'>{arcs}"
-            f"<circle cx='{x}' cy='{y}' r='19' fill='white' stroke='{INK}' stroke-width='5'/>"
+            f"<circle cx='{x}' cy='{y}' r='19' fill='white' stroke='{PAGE}' stroke-width='5'/>"
             f"<text x='220' y='186' text-anchor='middle' font-size='96' font-weight='700' fill='{INK}'>{value:.0f}</text>"
             f"<text x='44' y='238' text-anchor='middle' font-size='15' fill='{GREY}'>0</text>"
             f"<text x='396' y='238' text-anchor='middle' font-size='15' fill='{GREY}'>500</text></svg>")
@@ -94,7 +95,7 @@ def meter(value):
 
 
 def box(title, value, note):
-    icon = (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='{hero}' stroke-width='1.8' "
+    icon = (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='{ORANGE}' stroke-width='1.8' "
             f"stroke-linecap='round' stroke-linejoin='round'><path d='{ICONS[title]}'/></svg>")
     return (f"<div class='box'>{picture(icon, '')}<div><small>{title}</small><b>{value}</b><small>{note}</small></div></div>")
 
@@ -110,40 +111,33 @@ def compass(degrees):
 
 
 def clean(fig, height):
-    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), plot_bgcolor="white",
-                      paper_bgcolor="white", font_color=INK)
-    fig.update_xaxes(gridcolor="#e8ecee", title="")
-    fig.update_yaxes(gridcolor="#e8ecee", title="")
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), plot_bgcolor=CARD,
+                      paper_bgcolor=CARD, font_color=INK)
+    fig.update_xaxes(gridcolor="#31424a", title="")
+    fig.update_yaxes(gridcolor="#31424a", title="")
     return fig
 
 
 now = df.loc[day]
 tomorrow, features = forecast()
-label, _, advice = category(tomorrow)
-hero = HERO[label]
+advice = category(tomorrow)[2]
 
-# The top band takes the colour of the forecast category
 st.markdown(f"""<style>
-.stApp {{background:#f7f5f5;}}
+.stApp {{background:{PAGE};}}
 [data-testid="stHeader"] {{background:transparent;}}
-[data-testid="stMainBlockContainer"] {{max-width:100%; padding:4.2rem max(1.2rem, calc(50vw - 600px)) 3rem;
-    background:linear-gradient(120deg, {hero}, color-mix(in srgb, {hero} 78%, white)) top / 100% 505px no-repeat;}}
-.name {{color:white; font-size:2rem; font-weight:700; line-height:3rem;}}
-[role="tablist"] {{gap:1.6rem; border:none !important; box-shadow:none !important;}}
-[role="tab"], [role="tab"] p {{color:white !important; font-size:1.05rem !important;}}
-[role="tab"][aria-selected="true"] p {{font-weight:700;}}
-.react-aria-SelectionIndicator {{background:white !important; height:3px !important;}}
+[data-testid="stMainBlockContainer"] {{max-width:1250px; padding:4.2rem 1.2rem 3rem;}}
+.name {{font-size:2rem; font-weight:700; line-height:3rem;}}
+[role="tablist"] {{gap:1.6rem;}}
 [role="tablist"]::after {{display:none;}}
-[class*="st-key-card"] {{background:white; border-radius:16px; border-color:#e4dfe0; padding:1.3rem 1.5rem;}}
-.hero {{margin-top:.8rem; display:flex; flex-wrap:wrap; gap:2rem; align-items:center; color:white; font-size:1.15rem; line-height:1.5;}}
-.hero > div {{flex:1 1 300px;}}
-.hero h1 {{color:white; font-size:clamp(2rem, 5vw, 3.6rem); line-height:1.15; padding:0; margin:.3rem 0 .6rem;}}
-.hero small {{opacity:.85; font-size:.9rem;}}
-.meter {{background:white; border-radius:20px; padding:1.2rem 1rem .8rem; text-align:center;}}
-.meter img {{width:100%; max-width:400px;}}
-.boxes {{display:grid; grid-template-columns:repeat(auto-fit, minmax(215px, 1fr)); gap:1rem; margin-top:1.5rem;}}
-.box {{background:white; border:1px solid #e4dfe0; border-radius:16px; padding:1.1rem 1.2rem; display:flex; gap:1rem; align-items:center; color:{INK};}}
-.box img {{width:52px; padding:11px; border-radius:12px; background:color-mix(in srgb, {hero} 10%, white);}}
+[role="tab"] p {{font-size:1.05rem !important;}}
+[role="tab"][aria-selected="true"] p {{font-weight:700; color:white;}}
+[class*="st-key-card"] {{background:{CARD}; border-radius:16px; border-color:transparent; padding:1.3rem 1.5rem;}}
+.meter {{text-align:center; line-height:1.5;}}
+.meter img {{width:100%; max-width:380px; margin:.6rem 0;}}
+.meter small {{color:{GREY}; font-size:.85rem;}}
+.boxes {{display:grid; grid-template-columns:repeat(auto-fit, minmax(215px, 1fr)); gap:1rem;}}
+.box {{background:{CARD}; border-radius:16px; padding:1.1rem 1.2rem; display:flex; gap:1rem; align-items:center;}}
+.box img {{width:52px; padding:11px; border-radius:12px; background:#2c3b42;}}
 .box b {{display:block; font-size:1.5rem; line-height:1.3;}}
 .box small {{color:{GREY}; font-size:.85rem;}}
 @media (min-width:800px) {{[role="tablist"] {{justify-content:flex-end; margin-top:-4rem;}}}}
@@ -158,31 +152,33 @@ with tab1:
         note += f"<br>The AQI on {next_day:%d %B} was really <b>{df.loc[next_day, 'aqi']:.0f}</b>."
     elif days_old > 1:
         note += f"<br><b>The latest PM2.5 reading is {days_old} days old.</b>"
-    st.html(f"""<div class="hero">
-      <div>Lahore, {next_day:%A %d %B}<h1>{label}</h1>{advice}<br><br>
-           {day:%d %b} <b>{now['aqi']:.0f}</b> &nbsp;→&nbsp; {next_day:%d %b} <b>{tomorrow:.0f}</b><br><small>{note}</small></div>
-      <div class="meter">{meter(tomorrow)}</div></div>
-      <div class="boxes">{box("Wind", f"{now['wind_speed']:.1f} km/h", "from " + compass(now['wind_direction']))}
-      {box("Fire hotspots", f"{now['fire_count']:.0f}", "Punjab, both sides")}
-      {box("Humidity", f"{now['humidity']:.0f}%", "daily average")}
-      {box("Temperature", f"{now['temperature']:.1f} °C", "daily average")}</div>""")
+    left, right = st.columns([1, 1.45])
+    with left.container(border=True, key="card_meter", height="stretch"):
+        st.html(f"""<div class="meter">Lahore, {next_day:%A %d %B}<br>{meter(tomorrow)}<br>{badge(tomorrow)}
+            <p style="margin:1rem 0 .6rem">{advice}</p>
+            {day:%d %b} <b>{now['aqi']:.0f}</b> &nbsp;→&nbsp; {next_day:%d %b} <b>{tomorrow:.0f}</b><br><small>{note}</small></div>""")
 
-    with st.container(border=True, key="card_trend"):
+    with right.container(border=True, key="card_trend", height="stretch"):
         st.markdown("**Last 14 days and the forecast**")
         past = df.loc[:day].tail(14)
         past = past["aqi"].where(past["pm25_measured"])
         lowest = max(0, min(past.min(), tomorrow) - 40)
         fig = go.Figure()
-        fig.add_scatter(x=past.index, y=past, mode="lines+markers", line=dict(color=INK, width=3), marker_size=6,
+        fig.add_scatter(x=past.index, y=past, mode="lines+markers", line=dict(color=ORANGE, width=3), marker_size=6,
                         hovertemplate="%{x|%d %b}: AQI %{y:.0f}<extra></extra>")
         fig.add_scatter(x=[day, next_day], y=[now["aqi"], tomorrow], mode="lines+markers+text",
-                        line=dict(color=hero, width=3, dash="dot"), marker=dict(size=[0, 14], opacity=1), text=["", f"<b>{tomorrow:.0f}</b>"],
+                        line=dict(color=PINK, width=3, dash="dot"), marker=dict(size=[0, 14], opacity=1), text=["", f"<b>{tomorrow:.0f}</b>"],
                         textposition="top center", textfont=dict(size=17, color=INK),
                         hovertemplate="%{x|%d %b}: forecast %{y:.0f}<extra></extra>")
-        clean(fig, 290).update_layout(showlegend=False)
+        clean(fig, 430).update_layout(showlegend=False)
         fig.update_xaxes(tickformat="%d %b", showgrid=False, range=[past.index[0] - pd.Timedelta(hours=8), next_day + pd.Timedelta(hours=14)])
         fig.update_yaxes(range=[lowest, max(past.max(), tomorrow) + 50])
         st.plotly_chart(fig, key="trend", config={"displayModeBar": False})
+
+    st.html(f"""<div class="boxes">{box("Wind", f"{now['wind_speed']:.1f} km/h", "from " + compass(now['wind_direction']))}
+      {box("Fire hotspots", f"{now['fire_count']:.0f}", "Punjab, both sides")}
+      {box("Humidity", f"{now['humidity']:.0f}%", "daily average")}
+      {box("Temperature", f"{now['temperature']:.1f} °C", "daily average")}</div>""")
 
     left, right = st.columns(2)
     with left.container(border=True, key="card_factors", height="stretch"):
@@ -251,12 +247,12 @@ with tab3:
         st.markdown("**Error of each model (RMSE, lower is better)**")
         errors = table[["Train RMSE", "Validation RMSE", "Test RMSE"]].reset_index().melt("Model", var_name="Part", value_name="RMSE")
         fig = px.bar(errors, x="Model", y="RMSE", color="Part", barmode="group", text_auto=".0f",
-                     color_discrete_sequence=["#257de0", "#f47230", "#00b894"])
+                     color_discrete_sequence=["#338ced", "#e76624", "#00a888"])
         clean(fig, 340).update_layout(legend=dict(orientation="h", y=1.12, title=""))
         st.plotly_chart(fig, key="errors")
     with right.container(border=True, key="card_tests", height="stretch"):
         st.markdown("**Test days: actual AQI and forecast**")
         tests = pd.read_csv("results/test_forecasts.csv", parse_dates=["date"], index_col="date").asfreq("D")
-        fig = px.line(tests[["Actual", name]], color_discrete_sequence=[INK, ORANGE])
+        fig = px.line(tests[["Actual", name]], color_discrete_sequence=[GREY, ORANGE])
         clean(fig, 340).update_layout(legend=dict(orientation="h", y=1.12, title=""))
         st.plotly_chart(fig, key="tests")
