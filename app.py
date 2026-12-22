@@ -37,6 +37,12 @@ df = load_data()
 source = open("data/air_source.txt").read()
 # A day can be "today" only if its PM2.5 was measured and all features exist
 ready = df.index[make_features(df).notna().all(axis=1) & df["pm25_measured"]]
+last_reading = ready[-1]
+choices = list(ready[::-1][:400])
+# Today's average PM2.5 is ready only after midnight. Today can still be used: its AQI is estimated below.
+today = pd.Timestamp(pakistan_today())
+if today in df.index and 0 < (today - last_reading).days <= 3:
+    choices.insert(0, today)
 
 # --------------------------------------------------------- title, tabs, settings
 st.html("<div class='name'>SmogSense</div>")
@@ -44,7 +50,7 @@ tab1, tab2, tab3, tab4 = st.tabs(["Forecast", "What-if", "How good is it?", "Set
 with tab4.container(border=True, key="card_settings"):
     names = [m for m in table.index if m != "Baseline"]
     name = st.selectbox("Model", names, index=names.index(info["best"]))
-    day = st.selectbox("Day used as today", ready[::-1][:400], format_func=lambda d: f"{d:%d %b %Y}")
+    day = st.selectbox("Day used as today", choices, format_func=lambda d: f"{d:%d %b %Y}")
     st.caption("Choose an older day to compare its forecast with what really happened.")
     if day < info["test_start"]:
         st.warning("The model learned from this period, so its forecast may look too good.")
@@ -118,6 +124,17 @@ def clean(fig, height):
     return fig
 
 
+# If today's PM2.5 is not complete, first forecast today's AQI from yesterday, then use it to forecast tomorrow
+chosen, estimated = day, list(pd.date_range(last_reading, day)[1:])
+if day == today:
+    # The satellites have not finished today either, so use yesterday's fire count instead of a false 0
+    df.loc[today, "fire_count"] = df.loc[today - pd.Timedelta(days=1), "fire_count"]
+for missing in estimated:
+    day = missing - pd.Timedelta(days=1)
+    df["aqi"] = df["aqi"].astype(float)
+    df.loc[missing, "aqi"] = round(forecast()[0])
+day = chosen
+
 now = df.loc[day]
 tomorrow, features = forecast()
 advice = category(tomorrow)[2]
@@ -146,8 +163,10 @@ st.markdown(f"""<style>
 
 # ----------------------------------------------------------- tab 1: tomorrow
 with tab1:
-    note = f"Data of {day:%d %B %Y}. PM2.5: {source}."
-    days_old = (pd.Timestamp(pakistan_today()) - day).days
+    note = f"PM2.5: {source}, last full day {min(day, last_reading):%d %B %Y}."
+    days_old = (today - day).days
+    if estimated:
+        note += f"<br>The {day:%d %B} average is not complete yet, so {now['aqi']:.0f} is the model's estimate."
     if next_day in ready:  # an old day was chosen, so the answer is already known
         note += f"<br>The AQI on {next_day:%d %B} was really <b>{df.loc[next_day, 'aqi']:.0f}</b>."
     elif days_old > 1:
@@ -156,7 +175,7 @@ with tab1:
     with left.container(border=True, key="card_meter", height="stretch"):
         st.html(f"""<div class="meter">Lahore, {next_day:%A %d %B}<br>{meter(tomorrow)}<br>{badge(tomorrow)}
             <p style="margin:1rem 0 .6rem">{advice}</p>
-            {day:%d %b} <b>{now['aqi']:.0f}</b> &nbsp;→&nbsp; {next_day:%d %b} <b>{tomorrow:.0f}</b><br><small>{note}</small></div>""")
+            {day:%d %b} <b>{now['aqi']:.0f}</b>{" (estimate)" if estimated else ""} &nbsp;→&nbsp; {next_day:%d %b} <b>{tomorrow:.0f}</b><br><small>{note}</small></div>""")
 
     with right.container(border=True, key="card_trend", height="stretch"):
         st.markdown("**Last 14 days and the forecast**")
@@ -166,8 +185,10 @@ with tab1:
         fig = go.Figure()
         fig.add_scatter(x=past.index, y=past, mode="lines+markers", line=dict(color=ORANGE, width=3), marker_size=6,
                         hovertemplate="%{x|%d %b}: AQI %{y:.0f}<extra></extra>")
-        fig.add_scatter(x=[day, next_day], y=[now["aqi"], tomorrow], mode="lines+markers+text",
-                        line=dict(color=PINK, width=3, dash="dot"), marker=dict(size=[0, 14], opacity=1), text=["", f"<b>{tomorrow:.0f}</b>"],
+        ahead = [min(day, last_reading), *estimated, next_day]  # last real reading, estimated days, forecast
+        values = [*df.loc[ahead[:-1], "aqi"], tomorrow]
+        fig.add_scatter(x=ahead, y=values, mode="lines+markers+text",
+                        line=dict(color=PINK, width=3, dash="dot"), marker=dict(size=[0] + [9] * len(estimated) + [14], opacity=1), text=[""] * (len(ahead) - 1) + [f"<b>{tomorrow:.0f}</b>"],
                         textposition="top center", textfont=dict(size=17, color=INK),
                         hovertemplate="%{x|%d %b}: forecast %{y:.0f}<extra></extra>")
         clean(fig, 430).update_layout(showlegend=False)
@@ -176,7 +197,7 @@ with tab1:
         st.plotly_chart(fig, key="trend", config={"displayModeBar": False})
 
     st.html(f"""<div class="boxes">{box("Wind", f"{now['wind_speed']:.1f} km/h", "from " + compass(now['wind_direction']))}
-      {box("Fire hotspots", f"{now['fire_count']:.0f}", "Punjab, both sides")}
+      {box("Fire hotspots", f"{now['fire_count']:.0f}", "Punjab, yesterday" if day == today else "Punjab, both sides")}
       {box("Humidity", f"{now['humidity']:.0f}%", "daily average")}
       {box("Temperature", f"{now['temperature']:.1f} °C", "daily average")}</div>""")
 
@@ -226,14 +247,14 @@ with tab2:
             "humidity": a.number_input("Humidity (%)", 0, 100, round(now["humidity"]), key="h" + k),
             "temperature": b.number_input("Temperature (°C)", -5.0, 55.0, round(float(now["temperature"]), 1), key="t" + k),
         }
-        st.caption("Your values change only this box. The first page always uses the real data.")
+        st.caption("Your values change only this box. The first page does not change.")
     own_forecast, _ = forecast(**own)
     with right.container(border=True, key="card_own", height="stretch"):
         st.markdown(f"**Forecast with your values**<div style='font-size:4.5rem;font-weight:700;line-height:1.2'>{own_forecast:.0f}</div>{badge(own_forecast)}",
                     unsafe_allow_html=True)
         st.write("")
         st.write(category(own_forecast)[2])
-        st.write(f"With the real data it is **{tomorrow:.0f}**.")
+        st.write(f"On the first page it is **{tomorrow:.0f}**.")
 
 # --------------------------------------------------- tab 3: model comparison
 with tab3:
