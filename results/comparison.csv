@@ -1,0 +1,5 @@
+Model,Train RMSE,Validation RMSE,Test RMSE,Test MAE,Test R2,Category accuracy %,Training time (s),Prediction time (ms),Model size (KB)
+Baseline,50.39,52.75,41.4,27.81,0.77,58.1,0.0,0.0,0.0
+Random Forest,38.42,51.87,37.58,26.15,0.81,57.14,0.28,11.84,1871.06
+XGBoost,39.64,48.9,38.25,27.15,0.81,57.62,0.02,0.62,98.47
+SVR,44.39,48.77,36.54,24.73,0.82,62.38,0.03,0.79,117.76
